@@ -1,0 +1,53 @@
+# .github/workflows/ui-tests.yml
+name: Browser UI Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: self-hosted  # ← uses YOUR machine
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # 1. Write the SSH private key from secrets
+      - name: Setup SSH key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/tunnel_key
+          chmod 600 ~/.ssh/tunnel_key
+
+      # 2. Open the SSH tunnel in the background
+      - name: Open DB tunnel
+        run: |
+          ssh -o StrictHostKeyChecking=no \
+              -o ExitOnForwardFailure=yes \
+              -i ~/.ssh/tunnel_key \
+              -L 5432:localhost:${{ secrets.DB_PORT }} \
+              ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} \
+              -N -f
+          echo "Tunnel established"
+
+      # 3. Wait a moment for tunnel to be ready
+      - name: Wait for tunnel
+        run: sleep 3
+
+      # 4. Run your browser UI tests
+      - name: Run UI tests
+        env:
+          DB_HOST: localhost      # tunnel is on localhost now
+          DB_PORT: 5432
+        run: |
+          # e.g. pytest, npm test, etc.
+          pytest tests/ui/ --headless
+
+      # 5. Always kill the tunnel after tests
+      - name: Close SSH tunnel
+        if: always()
+        run: |
+          pkill -f "ssh.*tunnel_key" || true
+          rm -f ~/.ssh/tunnel_key
